@@ -38,8 +38,14 @@ func main() {
 
 	llm := NewOllamaClient(*ollamaAddr, *ollamaModel)
 
-	// 1. Start zsh in a PTY
-	cmd := exec.Command("zsh")
+	// 1. Start shell in a PTY
+	shell := "zsh"
+	if _, err := exec.LookPath("zsh"); err != nil {
+		if _, err := exec.LookPath("bash"); err == nil {
+			shell = "bash"
+		}
+	}
+	cmd := exec.Command(shell)
 	// We might want to disable ZLE (Zsh Line Editor) if we are sending full lines?
 	// But if we want it to behave like a shell inside, maybe we keep it.
 	// However, since we are using our own readline, we probably want zsh to be "dumb" regarding editing,
@@ -66,8 +72,27 @@ func main() {
 	// We use PROMPT and RPROMPT to ensure we have a clean state.
 	// We accept that this might override user's fancy prompt.
 	// We send a newline first to ensure we are on a new line.
-	setupCmd := fmt.Sprintf("export PROMPT='%s'; export RPROMPT=''", SentinelPrompt)
-	_, _ = ptmx.Write([]byte(setupCmd + "\n"))
+	// We split the prompt setting into two commands to avoid the echo of the command
+	// containing the full SentinelPrompt, which would cause readUntilPrompt to return early.
+	sentinelPart1 := SentinelPrompt[:len(SentinelPrompt)/2]
+	sentinelPart2 := SentinelPrompt[len(SentinelPrompt)/2:]
+
+	var setupCmds []string
+	if shell == "zsh" {
+		setupCmds = []string{
+			fmt.Sprintf("export PROMPT='%s'", sentinelPart1),
+			fmt.Sprintf("export PROMPT+='%s'; export RPROMPT=''", sentinelPart2),
+		}
+	} else {
+		setupCmds = []string{
+			fmt.Sprintf("export PS1='%s'", sentinelPart1),
+			fmt.Sprintf("export PS1+='%s'", sentinelPart2),
+		}
+	}
+
+	for _, cmd := range setupCmds {
+		_, _ = ptmx.Write([]byte(cmd + "\n"))
+	}
 
 	// Read until we see the prompt for the first time (after our export command runs)
 	// The export command itself will be echoed, then executed, then the prompt will appear.
